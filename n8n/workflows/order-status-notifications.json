@@ -1,0 +1,592 @@
+{
+  "name": "Pharmaceutical Order Status Notifications",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "order_status_changed",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Order Status Changed Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 300],
+      "webhookId": "pharmaceutical-order-status"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json.data.patient.preferences.email}}",
+              "operation": "equal",
+              "value2": "true"
+            }
+          ]
+        }
+      },
+      "id": "email-check",
+      "name": "Check Email Preference",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [460, 200]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json.data.patient.preferences.sms}}",
+              "operation": "equal",
+              "value2": "true"
+            }
+          ]
+        }
+      },
+      "id": "sms-check",
+      "name": "Check SMS Preference",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [460, 400]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json.data.patient.preferences.push}}",
+              "operation": "equal",
+              "value2": "true"
+            }
+          ]
+        }
+      },
+      "id": "push-check",
+      "name": "Check Push Preference",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [460, 600]
+    },
+    {
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "requestMethod": "POST",
+        "url": "={{$env.SMTP_HOST}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "to",
+              "value": "={{$node['Order Status Changed Webhook'].json.data.patient.email}}"
+            },
+            {
+              "name": "subject",
+              "value": "={{$node['Get Email Template'].json.subject}}"
+            },
+            {
+              "name": "html",
+              "value": "={{$node['Get Email Template'].json.html}}"
+            }
+          ]
+        }
+      },
+      "id": "send-email",
+      "name": "Send Email Notification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [720, 200]
+    },
+    {
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "requestMethod": "POST",
+        "url": "https://api.twilio.com/2010-04-01/Accounts/{{$env.TWILIO_ACCOUNT_SID}}/Messages.json",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/x-www-form-urlencoded"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyContentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "To",
+              "value": "={{$node['Order Status Changed Webhook'].json.data.patient.phone}}"
+            },
+            {
+              "name": "From",
+              "value": "={{$env.TWILIO_PHONE_NUMBER}}"
+            },
+            {
+              "name": "Body",
+              "value": "={{$node['Get SMS Template'].json.message}}"
+            }
+          ]
+        }
+      },
+      "id": "send-sms",
+      "name": "Send SMS Notification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [720, 400]
+    },
+    {
+      "parameters": {
+        "authentication": "serviceAccount",
+        "projectId": "={{$env.FIREBASE_PROJECT_ID}}",
+        "operation": "send",
+        "title": "={{$node['Get Push Template'].json.title}}",
+        "body": "={{$node['Get Push Template'].json.body}}",
+        "targets": "tokens",
+        "tokens": "={{$node['Order Status Changed Webhook'].json.data.patient.fcmTokens.map(token => token.token).join(',')}}"
+      },
+      "id": "send-push",
+      "name": "Send Push Notification",
+      "type": "n8n-nodes-base.firebase",
+      "typeVersion": 1,
+      "position": [720, 600]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Générer le template email selon le statut et la langue\nconst data = $input.all()[0].json.data;\nconst status = data.order.status;\nconst language = data.patient.preferences.language || 'fr';\nconst patient = data.patient;\nconst order = data.order;\n\nconst templates = {\n  fr: {\n    validated: {\n      subject: 'Commande validée - Préparation en cours',\n      html: `\n        <div style=\"font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;\">\n          <h2 style=\"color: #2c5aa0;\">Votre commande a été validée</h2>\n          <p>Bonjour ${patient.firstName},</p>\n          <p>Votre commande <strong>${order.id}</strong> a été validée par votre médecin et envoyée à la pharmacie centrale pour préparation.</p>\n          <div style=\"background-color: #f0f8ff; padding: 15px; border-radius: 5px; margin: 20px 0;\">\n            <h3>Détails de la commande</h3>\n            <p><strong>Numéro:</strong> ${order.id}</p>\n            <p><strong>Statut:</strong> ${order.readableStatus}</p>\n            <p><strong>Priorité:</strong> ${order.priority}</p>\n          </div>\n          <p>Vous recevrez une notification dès que vos médicaments seront prêts pour la livraison.</p>\n          <p>Cordialement,<br>L'équipe Pharmacie Centrale</p>\n        </div>\n      `\n    },\n    ready_for_delivery: {\n      subject: 'Médicaments prêts - Livraison programmée',\n      html: `\n        <div style=\"font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;\">\n          <h2 style=\"color: #28a745;\">Vos médicaments sont prêts</h2>\n          <p>Bonjour ${patient.firstName},</p>\n          <p>Votre commande <strong>${order.id}</strong> a été préparée avec soin par notre pharmacie centrale.</p>\n          <p>La livraison sera effectuée par <strong>${order.delivery?.companyName || 'notre partenaire de livraison'}</strong>.</p>\n          ${order.estimatedDeliveryTime ? `<p>Livraison estimée: <strong>${new Date(order.estimatedDeliveryTime).toLocaleDateString('fr-FR')}</strong></p>` : ''}\n          <p>Vous recevrez une notification avec les détails du livreur dès le début de la livraison.</p>\n          <p>Cordialement,<br>L'équipe Pharmacie Centrale</p>\n        </div>\n      `\n    },\n    in_transit: {\n      subject: 'Livraison en cours - Suivi temps réel',\n      html: `\n        <div style=\"font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;\">\n          <h2 style=\"color: #ffc107;\">Votre livraison est en cours</h2>\n          <p>Bonjour ${patient.firstName},</p>\n          <p>Votre commande <strong>${order.id}</strong> est actuellement en cours de livraison.</p>\n          ${order.delivery?.driverName ? `<p>Livreur: <strong>${order.delivery.driverName}</strong></p>` : ''}\n          ${order.delivery?.driverPhone ? `<p>Contact livreur: <strong>${order.delivery.driverPhone}</strong></p>` : ''}\n          <p>Merci de vous assurer d'être disponible à l'adresse de livraison.</p>\n          <p>Cordialement,<br>L'équipe Pharmacie Centrale</p>\n        </div>\n      `\n    },\n    delivered: {\n      subject: 'Livraison réussie - Merci pour votre confiance',\n      html: `\n        <div style=\"font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;\">\n          <h2 style=\"color: #28a745;\">Livraison réussie !</h2>\n          <p>Bonjour ${patient.firstName},</p>\n          <p>Votre commande <strong>${order.id}</strong> a été livrée avec succès.</p>\n          <p>Nous espérons que vous êtes satisfait(e) de notre service. N'hésitez pas à nous faire part de vos commentaires.</p>\n          <p>Prenez soin de vous,<br>L'équipe Pharmacie Centrale</p>\n        </div>\n      `\n    }\n  }\n};\n\nconst template = templates[language]?.[status] || {\n  subject: 'Mise à jour de commande',\n  html: '<p>Votre commande a été mise à jour.</p>'\n};\n\nreturn [{ json: template }];"
+      },
+      "id": "get-email-template",
+      "name": "Get Email Template",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [600, 200]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Générer le template SMS selon le statut et la langue\nconst data = $input.all()[0].json.data;\nconst status = data.order.status;\nconst language = data.patient.preferences.language || 'fr';\nconst order = data.order;\n\nconst templates = {\n  fr: {\n    validated: `Votre commande ${order.id} a été validée et est en cours de préparation. Vous serez notifié dès qu'elle sera prête.`,\n    ready_for_delivery: `Vos médicaments (commande ${order.id}) sont prêts ! Livraison en cours d'organisation. Vous serez notifié du départ.`,\n    in_transit: `🚚 Votre commande ${order.id} est en cours de livraison. ${order.delivery?.driverPhone ? `Contact livreur: ${order.delivery.driverPhone}` : 'Vous serez contacté par le livreur.'}`,\n    delivered: `✅ Livraison réussie ! Commande ${order.id} livrée. Merci pour votre confiance.`\n  }\n};\n\nconst message = templates[language]?.[status] || `Mise à jour de votre commande ${order.id}.`;\n\nreturn [{ json: { message } }];"
+      },
+      "id": "get-sms-template",
+      "name": "Get SMS Template",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [600, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Générer le template push selon le statut et la langue\nconst data = $input.all()[0].json.data;\nconst status = data.order.status;\nconst language = data.patient.preferences.language || 'fr';\nconst order = data.order;\n\nconst templates = {\n  fr: {\n    validated: {\n      title: 'Commande validée',\n      body: `Votre commande ${order.id} est en cours de préparation`\n    },\n    ready_for_delivery: {\n      title: 'Médicaments prêts',\n      body: `Commande ${order.id} prête pour livraison`\n    },\n    in_transit: {\n      title: 'Livraison en cours',\n      body: `Le livreur se dirige vers vous avec la commande ${order.id}`\n    },\n    delivered: {\n      title: 'Livraison réussie',\n      body: `Commande ${order.id} livrée avec succès`\n    }\n  }\n};\n\nconst template = templates[language]?.[status] || {\n  title: 'Mise à jour',\n  body: `Votre commande ${order.id} a été mise à jour.`\n};\n\nreturn [{ json: template }];"
+      },
+      "id": "get-push-template",
+      "name": "Get Push Template",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [600, 600]
+    },
+    {
+      "parameters": {
+        "requestMethod": "POST",
+        "url": "={{$env.MAIN_API_URL}}/api/v1/notifications/log",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "Bearer {{$env.API_TOKEN}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "orderId",
+              "value": "={{$node['Order Status Changed Webhook'].json.orderId}}"
+            },
+            {
+              "name": "type",
+              "value": "email"
+            },
+            {
+              "name": "status",
+              "value": "={{$node['Send Email Notification'].json.success ? 'sent' : 'failed'}}"
+            },
+            {
+              "name": "recipient",
+              "value": "={{$node['Order Status Changed Webhook'].json.data.patient.email}}"
+            },
+            {
+              "name": "n8nExecutionId",
+              "value": "={{$execution.id}}"
+            }
+          ]
+        }
+      },
+      "id": "log-email-result",
+      "name": "Log Email Result",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [920, 200]
+    },
+    {
+      "parameters": {
+        "requestMethod": "POST",
+        "url": "={{$env.MAIN_API_URL}}/api/v1/notifications/log",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "Bearer {{$env.API_TOKEN}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "orderId",
+              "value": "={{$node['Order Status Changed Webhook'].json.orderId}}"
+            },
+            {
+              "name": "type",
+              "value": "sms"
+            },
+            {
+              "name": "status",
+              "value": "={{$node['Send SMS Notification'].json.sid ? 'sent' : 'failed'}}"
+            },
+            {
+              "name": "recipient",
+              "value": "={{$node['Order Status Changed Webhook'].json.data.patient.phone}}"
+            },
+            {
+              "name": "externalId",
+              "value": "={{$node['Send SMS Notification'].json.sid}}"
+            },
+            {
+              "name": "n8nExecutionId",
+              "value": "={{$execution.id}}"
+            }
+          ]
+        }
+      },
+      "id": "log-sms-result",
+      "name": "Log SMS Result",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [920, 400]
+    },
+    {
+      "parameters": {
+        "requestMethod": "POST",
+        "url": "={{$env.MAIN_API_URL}}/api/v1/notifications/log",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "Bearer {{$env.API_TOKEN}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "orderId",
+              "value": "={{$node['Order Status Changed Webhook'].json.orderId}}"
+            },
+            {
+              "name": "type",
+              "value": "push"
+            },
+            {
+              "name": "status",
+              "value": "={{$node['Send Push Notification'].json.successCount > 0 ? 'sent' : 'failed'}}"
+            },
+            {
+              "name": "recipient",
+              "value": "={{$node['Order Status Changed Webhook'].json.data.patient.fcmTokens.length}} devices"
+            },
+            {
+              "name": "n8nExecutionId",
+              "value": "={{$execution.id}}"
+            }
+          ]
+        }
+      },
+      "id": "log-push-result",
+      "name": "Log Push Result",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [920, 600]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$node['Order Status Changed Webhook'].json.data.order.status}}",
+              "operation": "equal",
+              "value2": "delivered"
+            }
+          ]
+        }
+      },
+      "id": "check-delivered",
+      "name": "Check if Delivered",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1120, 400]
+    },
+    {
+      "parameters": {
+        "amount": 7200,
+        "unit": "seconds"
+      },
+      "id": "wait-2hours",
+      "name": "Wait 2 Hours",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [1320, 400]
+    },
+    {
+      "parameters": {
+        "requestMethod": "POST",
+        "url": "={{$env.MAIN_API_URL}}/api/v1/orders/{{$node['Order Status Changed Webhook'].json.orderId}}/satisfaction-survey",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "Bearer {{$env.API_TOKEN}}"
+            }
+          ]
+        }
+      },
+      "id": "trigger-satisfaction-survey",
+      "name": "Trigger Satisfaction Survey",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1520, 400]
+    }
+  ],
+  "connections": {
+    "Order Status Changed Webhook": {
+      "main": [
+        [
+          {
+            "node": "Check Email Preference",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Check SMS Preference",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Check Push Preference",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Email Preference": {
+      "main": [
+        [
+          {
+            "node": "Get Email Template",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Check SMS Preference": {
+      "main": [
+        [
+          {
+            "node": "Get SMS Template",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Check Push Preference": {
+      "main": [
+        [
+          {
+            "node": "Get Push Template",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Get Email Template": {
+      "main": [
+        [
+          {
+            "node": "Send Email Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get SMS Template": {
+      "main": [
+        [
+          {
+            "node": "Send SMS Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Push Template": {
+      "main": [
+        [
+          {
+            "node": "Send Push Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Email Notification": {
+      "main": [
+        [
+          {
+            "node": "Log Email Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send SMS Notification": {
+      "main": [
+        [
+          {
+            "node": "Log SMS Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Push Notification": {
+      "main": [
+        [
+          {
+            "node": "Log Push Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Email Result": {
+      "main": [
+        [
+          {
+            "node": "Check if Delivered",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log SMS Result": {
+      "main": [
+        [
+          {
+            "node": "Check if Delivered",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Push Result": {
+      "main": [
+        [
+          {
+            "node": "Check if Delivered",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check if Delivered": {
+      "main": [
+        [
+          {
+            "node": "Wait 2 Hours",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Wait 2 Hours": {
+      "main": [
+        [
+          {
+            "node": "Trigger Satisfaction Survey",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "id": "pharmaceutical-order-notifications",
+  "tags": ["pharmaceutical", "notifications", "healthcare"]
+}

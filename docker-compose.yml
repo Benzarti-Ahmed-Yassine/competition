@@ -1,0 +1,98 @@
+version: '3.8'
+
+services:
+  # Base de données PostgreSQL pour n8n
+  postgres:
+    image: postgres:15
+    restart: always
+    environment:
+      POSTGRES_USER: n8n
+      POSTGRES_PASSWORD: n8n_password
+      POSTGRES_DB: n8n
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - pharma_network
+
+  # MongoDB pour nos données métier
+  mongodb:
+    image: mongo:7
+    restart: always
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: mongo_password
+      MONGO_INITDB_DATABASE: pharmaceutical_logistics
+    volumes:
+      - mongodb_data:/data/db
+    ports:
+      - "27017:27017"
+    networks:
+      - pharma_network
+
+  # n8n pour l'automatisation des workflows
+  n8n:
+    image: n8nio/n8n:latest
+    restart: always
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: n8n
+      DB_POSTGRESDB_USER: n8n
+      DB_POSTGRESDB_PASSWORD: n8n_password
+      N8N_BASIC_AUTH_ACTIVE: true
+      N8N_BASIC_AUTH_USER: admin
+      N8N_BASIC_AUTH_PASSWORD: n8n_admin_password
+      WEBHOOK_URL: http://localhost:5678
+      GENERIC_TIMEZONE: Europe/Paris
+      N8N_ENCRYPTION_KEY: pharma_encryption_key_2024
+    ports:
+      - "5678:5678"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n/workflows:/home/node/.n8n/workflows
+    depends_on:
+      - postgres
+    networks:
+      - pharma_network
+
+  # Redis pour le cache et les sessions
+  redis:
+    image: redis:7-alpine
+    restart: always
+    volumes:
+      - redis_data:/data
+    networks:
+      - pharma_network
+
+  # Service principal de l'application
+  pharma-app:
+    build: .
+    restart: always
+    environment:
+      NODE_ENV: production
+      MONGODB_URI: mongodb://admin:mongo_password@mongodb:27017/pharmaceutical_logistics?authSource=admin
+      REDIS_URL: redis://redis:6379
+      N8N_WEBHOOK_URL: http://n8n:5678/webhook
+      JWT_SECRET: pharma_jwt_secret_2024
+    ports:
+      - "3000:3000"
+    depends_on:
+      - mongodb
+      - redis
+      - n8n
+    volumes:
+      - ./src:/app/src
+      - ./logs:/app/logs
+    networks:
+      - pharma_network
+
+volumes:
+  postgres_data:
+  mongodb_data:
+  n8n_data:
+  redis_data:
+
+networks:
+  pharma_network:
+    driver: bridge
