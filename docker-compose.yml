@@ -1,0 +1,139 @@
+version: '3.8'
+
+services:
+  # Base de données PostgreSQL
+  postgres:
+    image: postgres:15-alpine
+    container_name: pharmacy_postgres
+    environment:
+      POSTGRES_DB: pharmacy_notifications
+      POSTGRES_USER: pharmacy_user
+      POSTGRES_PASSWORD: pharmacy_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    networks:
+      - pharmacy_network
+    restart: unless-stopped
+
+  # Redis pour cache et sessions
+  redis:
+    image: redis:7-alpine
+    container_name: pharmacy_redis
+    command: redis-server --appendonly yes --requirepass redis_password
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    networks:
+      - pharmacy_network
+    restart: unless-stopped
+
+  # n8n Workflow Automation
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: pharmacy_n8n
+    environment:
+      - DB_TYPE=postgresdb
+      - DB_POSTGRESDB_HOST=postgres
+      - DB_POSTGRESDB_PORT=5432
+      - DB_POSTGRESDB_DATABASE=n8n
+      - DB_POSTGRESDB_USER=pharmacy_user
+      - DB_POSTGRESDB_PASSWORD=pharmacy_password
+      - N8N_BASIC_AUTH_ACTIVE=true
+      - N8N_BASIC_AUTH_USER=admin
+      - N8N_BASIC_AUTH_PASSWORD=admin123
+      - WEBHOOK_URL=http://localhost:5678
+      - N8N_HOST=0.0.0.0
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - NODE_ENV=production
+      - EXECUTIONS_PROCESS=main
+      - EXECUTIONS_MODE=regular
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./workflows:/home/node/.n8n/workflows
+    ports:
+      - "5678:5678"
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - pharmacy_network
+    restart: unless-stopped
+
+  # API Backend
+  api:
+    build:
+      context: .
+      dockerfile: docker/api/Dockerfile
+    container_name: pharmacy_api
+    environment:
+      - NODE_ENV=production
+      - DATABASE_URL=postgresql://pharmacy_user:pharmacy_password@postgres:5432/pharmacy_notifications
+      - REDIS_URL=redis://:redis_password@redis:6379
+      - JWT_SECRET=your_jwt_secret_here
+      - N8N_WEBHOOK_URL=http://n8n:5678/webhook
+      - TWILIO_ACCOUNT_SID=${TWILIO_ACCOUNT_SID}
+      - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN}
+      - SENDGRID_API_KEY=${SENDGRID_API_KEY}
+      - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID}
+    volumes:
+      - ./api:/app
+      - ./config:/app/config
+      - ./logs:/app/logs
+    ports:
+      - "3000:3000"
+    depends_on:
+      - postgres
+      - redis
+      - n8n
+    networks:
+      - pharmacy_network
+    restart: unless-stopped
+
+  # Interface Patient (React)
+  patient-interface:
+    build:
+      context: ./patient-interface
+      dockerfile: ../docker/frontend/Dockerfile
+    container_name: pharmacy_frontend
+    environment:
+      - REACT_APP_API_URL=http://localhost:3000/api
+      - REACT_APP_ENVIRONMENT=production
+    ports:
+      - "3001:80"
+    depends_on:
+      - api
+    networks:
+      - pharmacy_network
+    restart: unless-stopped
+
+  # Nginx Reverse Proxy
+  nginx:
+    image: nginx:alpine
+    container_name: pharmacy_nginx
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf
+      - ./docker/nginx/ssl:/etc/nginx/ssl
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      - api
+      - patient-interface
+      - n8n
+    networks:
+      - pharmacy_network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  n8n_data:
+
+networks:
+  pharmacy_network:
+    driver: bridge

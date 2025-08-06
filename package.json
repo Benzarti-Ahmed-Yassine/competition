@@ -1,0 +1,66 @@
+{
+  "name": "pharmacy-notification-system",
+  "version": "1.0.0",
+  "description": "Système d'automatisation de notifications pharmaceutiques avec n8n",
+  "main": "api/server.js",
+  "scripts": {
+    "start": "node api/server.js",
+    "dev": "nodemon api/server.js",
+    "dev:client": "cd patient-interface && npm start",
+    "build": "cd patient-interface && npm run build",
+    "import-workflows": "node scripts/import-workflows.js",
+    "test": "jest",
+    "lint": "eslint .",
+    "docker:up": "docker-compose up -d",
+    "docker:down": "docker-compose down",
+    "migrate": "npx prisma migrate dev",
+    "generate": "npx prisma generate"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "cors": "^2.8.5",
+    "helmet": "^7.1.0",
+    "dotenv": "^16.3.1",
+    "jsonwebtoken": "^9.0.2",
+    "bcryptjs": "^2.4.3",
+    "axios": "^1.6.2",
+    "node-cron": "^3.0.3",
+    "winston": "^3.11.0",
+    "twilio": "^4.19.0",
+    "@sendgrid/mail": "^8.1.0",
+    "firebase-admin": "^11.11.1",
+    "redis": "^4.6.11",
+    "@prisma/client": "^5.7.1",
+    "joi": "^17.11.0",
+    "rate-limiter-flexible": "^4.0.1",
+    "swagger-ui-express": "^5.0.0",
+    "express-rate-limit": "^7.1.5",
+    "express-validator": "^7.0.1",
+    "multer": "^1.4.5-lts.1",
+    "uuid": "^9.0.1",
+    "moment": "^2.29.4",
+    "crypto": "^1.0.1"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.2",
+    "jest": "^29.7.0",
+    "supertest": "^6.3.3",
+    "eslint": "^8.55.0",
+    "prettier": "^3.1.1",
+    "prisma": "^5.7.1"
+  },
+  "keywords": [
+    "pharmacy",
+    "notifications",
+    "n8n",
+    "automation",
+    "healthcare",
+    "logistics"
+  ],
+  "author": "Pharmacy Notification System",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0",
+    "npm": ">=8.0.0"
+  }
+}

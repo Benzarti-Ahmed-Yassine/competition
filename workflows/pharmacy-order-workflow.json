@@ -1,0 +1,491 @@
+{
+  "name": "Pharmacy Order Notification Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "order-validated",
+        "options": {}
+      },
+      "id": "webhook-order-validated",
+      "name": "Order Validated Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 300],
+      "webhookId": "order-validated-webhook"
+    },
+    {
+      "parameters": {
+        "functionCode": "// Validation et transformation des données de commande\nconst orderData = items[0].json;\n\n// Validation des champs requis\nif (!orderData.orderId || !orderData.patientId || !orderData.prescriptionId) {\n  throw new Error('Données de commande invalides');\n}\n\n// Enrichissement des données\nconst enrichedOrder = {\n  ...orderData,\n  timestamp: new Date().toISOString(),\n  status: 'validated',\n  notificationsSent: [],\n  nextStep: 'pharmacy_preparation'\n};\n\nreturn [{ json: enrichedOrder }];"
+      },
+      "id": "validate-order-data",
+      "name": "Validate Order Data",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "url": "={{$env.REACT_APP_API_URL}}/notifications/patient",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer {{$env.JWT_SECRET}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "patientId",
+              "value": "={{$node[\"Validate Order Data\"].json[\"patientId\"]}}"
+            },
+            {
+              "name": "orderId",
+              "value": "={{$node[\"Validate Order Data\"].json[\"orderId\"]}}"
+            },
+            {
+              "name": "type",
+              "value": "order_validated"
+            },
+            {
+              "name": "message",
+              "value": "Votre commande de médicaments a été validée et transmise à la pharmacie centrale."
+            },
+            {
+              "name": "channels",
+              "value": "[\"email\", \"push\"]"
+            }
+          ]
+        }
+      },
+      "id": "notify-patient-validation",
+      "name": "Notify Patient - Order Validated",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [680, 180]
+    },
+    {
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "url": "={{$env.PHARMACY_API_BASE_URL}}/orders/prepare",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer {{$env.PHARMACY_API_KEY}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "orderId",
+              "value": "={{$node[\"Validate Order Data\"].json[\"orderId\"]}}"
+            },
+            {
+              "name": "prescriptionId",
+              "value": "={{$node[\"Validate Order Data\"].json[\"prescriptionId\"]}}"
+            },
+            {
+              "name": "priority",
+              "value": "normal"
+            },
+            {
+              "name": "requestedBy",
+              "value": "hospital_system"
+            }
+          ]
+        }
+      },
+      "id": "notify-pharmacy-preparation",
+      "name": "Notify Pharmacy - Prepare Order",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [680, 420]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "order-ready",
+        "options": {}
+      },
+      "id": "webhook-order-ready",
+      "name": "Order Ready Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 600],
+      "webhookId": "order-ready-webhook"
+    },
+    {
+      "parameters": {
+        "functionCode": "// Traitement de la notification de commande prête\nconst orderData = items[0].json;\n\n// Validation\nif (!orderData.orderId || !orderData.pharmacyId) {\n  throw new Error('Données de commande prête invalides');\n}\n\n// Préparation des données pour la livraison\nconst deliveryRequest = {\n  ...orderData,\n  status: 'ready_for_delivery',\n  readyTimestamp: new Date().toISOString(),\n  pickupLocation: orderData.pharmacyAddress || 'Pharmacie Centrale',\n  deliveryPriority: orderData.urgent ? 'high' : 'normal'\n};\n\nreturn [{ json: deliveryRequest }];"
+      },
+      "id": "process-ready-order",
+      "name": "Process Ready Order",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [460, 600]
+    },
+    {
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "url": "={{$env.DELIVERY_API_BASE_URL}}/deliveries/create",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer {{$env.DELIVERY_API_KEY}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "orderId",
+              "value": "={{$node[\"Process Ready Order\"].json[\"orderId\"]}}"
+            },
+            {
+              "name": "pickupAddress",
+              "value": "={{$node[\"Process Ready Order\"].json[\"pickupLocation\"]}}"
+            },
+            {
+              "name": "deliveryAddress",
+              "value": "={{$node[\"Process Ready Order\"].json[\"deliveryAddress\"]}}"
+            },
+            {
+              "name": "priority",
+              "value": "={{$node[\"Process Ready Order\"].json[\"deliveryPriority\"]}}"
+            },
+            {
+              "name": "specialInstructions",
+              "value": "Médicaments - Manipulation avec précaution"
+            }
+          ]
+        }
+      },
+      "id": "request-delivery",
+      "name": "Request Delivery Service",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [680, 600]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "delivery-started",
+        "options": {}
+      },
+      "id": "webhook-delivery-started",
+      "name": "Delivery Started Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 900],
+      "webhookId": "delivery-started-webhook"
+    },
+    {
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "url": "={{$env.REACT_APP_API_URL}}/notifications/patient",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer {{$env.JWT_SECRET}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "patientId",
+              "value": "={{$json[\"patientId\"]}}"
+            },
+            {
+              "name": "orderId",
+              "value": "={{$json[\"orderId\"]}}"
+            },
+            {
+              "name": "type",
+              "value": "delivery_started"
+            },
+            {
+              "name": "message",
+              "value": "Votre commande est en cours de livraison. Vous recevrez des mises à jour en temps réel."
+            },
+            {
+              "name": "channels",
+              "value": "[\"sms\", \"push\"]"
+            },
+            {
+              "name": "deliveryTracking",
+              "value": "={{$json[\"trackingUrl\"]}}"
+            }
+          ]
+        }
+      },
+      "id": "notify-delivery-started",
+      "name": "Notify Patient - Delivery Started",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [460, 900]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "delivery-completed",
+        "options": {}
+      },
+      "id": "webhook-delivery-completed",
+      "name": "Delivery Completed Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [240, 1200],
+      "webhookId": "delivery-completed-webhook"
+    },
+    {
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "url": "={{$env.REACT_APP_API_URL}}/notifications/patient",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer {{$env.JWT_SECRET}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "patientId",
+              "value": "={{$json[\"patientId\"]}}"
+            },
+            {
+              "name": "orderId",
+              "value": "={{$json[\"orderId\"]}}"
+            },
+            {
+              "name": "type",
+              "value": "delivery_completed"
+            },
+            {
+              "name": "message",
+              "value": "Votre commande a été livrée avec succès. Merci de confirmer la réception."
+            },
+            {
+              "name": "channels",
+              "value": "[\"email\", \"sms\", \"push\"]"
+            }
+          ]
+        }
+      },
+      "id": "notify-delivery-completed",
+      "name": "Notify Patient - Delivery Completed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [460, 1200]
+    },
+    {
+      "parameters": {
+        "amount": 300,
+        "unit": "seconds"
+      },
+      "id": "wait-for-feedback",
+      "name": "Wait for Feedback Window",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [680, 1200]
+    },
+    {
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "url": "={{$env.REACT_APP_API_URL}}/notifications/feedback-request",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer {{$env.JWT_SECRET}}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "patientId",
+              "value": "={{$node[\"Delivery Completed Webhook\"].json[\"patientId\"]}}"
+            },
+            {
+              "name": "orderId",
+              "value": "={{$node[\"Delivery Completed Webhook\"].json[\"orderId\"]}}"
+            },
+            {
+              "name": "type",
+              "value": "satisfaction_survey"
+            },
+            {
+              "name": "surveyUrl",
+              "value": "https://survey.pharmacy-system.com/{{$node[\"Delivery Completed Webhook\"].json[\"orderId\"]}}"
+            }
+          ]
+        }
+      },
+      "id": "send-satisfaction-survey",
+      "name": "Send Satisfaction Survey",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [900, 1200]
+    }
+  ],
+  "connections": {
+    "Order Validated Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Order Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Order Data": {
+      "main": [
+        [
+          {
+            "node": "Notify Patient - Order Validated",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Notify Pharmacy - Prepare Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Order Ready Webhook": {
+      "main": [
+        [
+          {
+            "node": "Process Ready Order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Ready Order": {
+      "main": [
+        [
+          {
+            "node": "Request Delivery Service",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delivery Started Webhook": {
+      "main": [
+        [
+          {
+            "node": "Notify Patient - Delivery Started",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delivery Completed Webhook": {
+      "main": [
+        [
+          {
+            "node": "Notify Patient - Delivery Completed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Patient - Delivery Completed": {
+      "main": [
+        [
+          {
+            "node": "Wait for Feedback Window",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for Feedback Window": {
+      "main": [
+        [
+          {
+            "node": "Send Satisfaction Survey",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "executionOrder": "v1"
+  },
+  "versionId": "1",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "id": "pharmacy-order-workflow",
+  "tags": ["pharmacy", "notifications", "automation"]
+}
